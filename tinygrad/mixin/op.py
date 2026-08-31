@@ -781,6 +781,33 @@ class OpMixin(ElementwiseMixin, ReduceMixin):
     """
     return self._split_cumalu(axis, Ops.ADD)
 
+  def associative_scan(self, fn: Callable[[Self, Self], Self], axis: int = 0, reverse: bool = False) -> Self:
+    """
+    Computes a parallel associative scan (prefix scan) along `axis` with a binary associative operator `fn`.
+
+    ```python exec="true" source="above" session="tensor" result="python"
+    t = Tensor([1, 2, 3, 4])
+    print(t.associative_scan(lambda a, b: a + b).tolist())
+    ```
+    """
+    axis = self._resolve_dim(axis)
+    s = self.shape[axis]
+    if s <= 1: return self
+
+    res = self.flip(axis) if reverse else self
+    k = (s - 1).bit_length()
+    for i in range(k):
+      offset = 1 << i
+      padded = res.pad(tuple((offset, 0) if d == axis else None for d in range(res.ndim)))
+      shifted = padded.shrink(tuple((0, s) if d == axis else (0, res.shape[d]) for d in range(res.ndim)))
+      mask_shape = [1] * res.ndim
+      mask_shape[axis] = s
+      mask = type(self).arange(s).reshape(mask_shape) >= offset
+      combined = fn(shifted, res)
+      res = mask.where(combined, res)
+
+    return res.flip(axis) if reverse else res
+
   def cumprod(self, axis:int) -> Self:
     """
     Computes the cumulative product of the elements of the tensor along the specified `axis`.
